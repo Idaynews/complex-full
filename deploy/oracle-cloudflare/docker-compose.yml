@@ -1,0 +1,168 @@
+# Resto'MAX — Architecture finale tout-en-un (0 FCFA, zéro mise en veille)
+# Oracle Cloud Always Free (Ampere A1 : 2 OCPU / 12 Go RAM / 200 Go SSD)
+# Services : cloudflared + restomax + postgres:16 + redis:7-alpine
+# Backups hors-site : deploy/oracle-cloudflare/backup-postgres-r2.sh -> Cloudflare R2 Free (10 Go)
+#
+# Démarrage :
+#   1. cp deploy/oracle-cloudflare/.env.production.example .env.production && chmod 600 .env.production
+#   2. Compléter les secrets (POSTGRES_PASSWORD, REDIS_PASSWORD, JWT_SECRET, APP_ENCRYPTION_KEY, CLOUDFLARE_TUNNEL_TOKEN, etc.)
+#   3. docker compose -f deploy/oracle-cloudflare/docker-compose.yml --env-file .env.production up -d --build
+#
+# Note sécurité :
+#   - Aucun port entrant (3000, 5432, 6379) n'est exposé sur l'hôte.
+#   - L'alias réseau `postgres.internal` correspond exactement à `isLocalOrInternalPgHost()`
+#     dans src/server/db/knexfile.ts (permet DATABASE_SSL=false sur le bridge privé Docker
+#     sans affaiblir la règle TLS stricte pour les hôtes PostgreSQL distants).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: restomax-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-restomax}
+      POSTGRES_DB: ${POSTGRES_DB:-restomax}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env.production}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-restomax} -d ${POSTGRES_DB:-restomax}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    shm_size: 256mb
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "shared_buffers=512MB"
+      - "-c"
+      - "effective_cache_size=2GB"
+      - "-c"
+      - "work_mem=8MB"
+      - "-c"
+      - "wal_compression=on"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      restomax-net:
+        aliases:
+          - postgres.internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: restomax-redis
+    restart: unless-stopped
+    command:
+      - "sh"
+      - "-c"
+      - "exec redis-server --requirepass \"$${REDIS_PASSWORD}\" --appendonly yes --maxmemory 128mb --maxmemory-policy volatile-lru"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD manquant dans .env.production}
+    volumes:
+      - redisdata:/data
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      restomax-net:
+        aliases:
+          - redis.internal
+
+  restomax:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+        VITE_DISABLE_WS: ${VITE_DISABLE_WS:-false}
+    container_name: restomax-app
+    restart: unless-stopped
+    env_file:
+      - ../../.env.production
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATABASE_CLIENT: pg
+      DATABASE_URL: postgresql://${POSTGRES_USER:-restomax}:${POSTGRES_PASSWORD}@postgres.internal:5432/${POSTGRES_DB:-restomax}
+      DATABASE_SSL: "false"
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis.internal:6379
+      ENABLE_REDIS_PUBSUB: "true"
+      ENABLE_PG_WS_PUBSUB: "true"
+      ENABLE_BACKGROUND_CRON: ${ENABLE_BACKGROUND_CRON:-true}
+    expose:
+      - "3000"
+    stop_grace_period: 25s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - restomax-net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: restomax-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN manquant dans .env.production}
+    depends_on:
+      restomax:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - restomax-net
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  restomax-net:
+    driver: bridge
