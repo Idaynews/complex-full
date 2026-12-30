@@ -42,68 +42,14 @@ import type {
   MenuPortion,
 } from '../../types';
 
-export interface MenuItemSheetSubmitPayload {
-  categoryId: string;
-  name: string;
-  description: string;
-  priceXof: number;
-  costPriceXof: number;
-  imageUrl: string | null;
-  available: boolean;
-  stockTrackingEnabled: boolean;
-  stockQuantity?: number | null;
-  stockMinQuantity: number;
-  sortOrder: number;
-  portions: Array<{
-    id?: string;
-    label: string;
-    priceXof: number;
-    costPriceXof?: number | null;
-    stockMultiplier: number;
-    isDefault: boolean;
-    active: boolean;
-  }>;
-  options: Array<{ id?: string; label: string; priceDeltaXof: number }>;
-  optionGroups: MenuOptionGroup[];
-}
-
-interface DraftPortionRow {
-  localId: string;
-  id?: string;
-  label: string;
-  priceXof: number;
-  stockMultiplier: number;
-  isDefault: boolean;
-  active: boolean;
-}
-
-interface DraftOptionRow {
-  localId: string;
-  id?: string;
-  label: string;
-  priceDeltaXof: number;
-}
-
-interface DraftOptionGroupRow {
-  localId: string;
-  id: string;
-  name: string;
-  required: boolean;
-  multiple: boolean;
-  choices: DraftOptionRow[];
-}
-
-interface MenuItemSheetModalProps {
-  open: boolean;
-  editingItem: MenuItem | null;
-  categories: MenuCategory[];
-  onClose: () => void;
-  onSubmit: (
-    payload: MenuItemSheetSubmitPayload,
-    editingItemId?: string,
-  ) => Promise<void>;
-}
-
+export type { MenuItemSheetSubmitPayload } from './menuItemSheet/types';
+import type {
+  DraftOptionGroupRow,
+  DraftOptionRow,
+  DraftPortionRow,
+  MenuItemSheetModalProps,
+  MenuItemSheetSubmitPayload,
+} from './menuItemSheet/types';
 export function MenuItemSheetModal({
   open,
   editingItem,
