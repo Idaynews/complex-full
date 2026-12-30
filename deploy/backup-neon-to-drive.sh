@@ -29,6 +29,7 @@ openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -md sha256 \
   -pass env:BACKUP_ENCRYPTION_PASSPHRASE
 test -s "$ENCRYPTED_FILE"
 DIGEST="$(sha256sum "$ENCRYPTED_FILE" | awk '{print $1}')"
+HMAC="$(openssl dgst -sha256 -hmac "$BACKUP_ENCRYPTION_PASSPHRASE" "$ENCRYPTED_FILE" | awk '{print $2}')"
 FILE_NAME="$(basename "$ENCRYPTED_FILE")"
 
 echo "Obtaining a short-lived Google Drive access token..."
@@ -69,8 +70,8 @@ unset FOLDERS
 echo "Starting resumable upload to Google Drive..."
 FILE_SIZE="$(wc -c < "$ENCRYPTED_FILE" | tr -d ' ')"
 METADATA="$(jq -n --arg name "$FILE_NAME" --arg folder "$FOLDER_ID" \
-  --arg digest "$DIGEST" \
-  '{name:$name,parents:[$folder],description:("SHA-256: "+$digest)}')"
+  --arg digest "$DIGEST" --arg hmac "$HMAC" \
+  '{name:$name,parents:[$folder],description:("SHA-256: "+$digest+"; HMAC-SHA256: "+$hmac)}')"
 HEADERS_FILE="$WORK_DIR/upload-headers.txt"
 curl --fail --silent --show-error \
   --request POST 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name' \
@@ -94,6 +95,7 @@ unset UPLOAD_URL UPLOAD_RESPONSE METADATA
 
 echo "Uploaded encrypted backup: $FILE_NAME (Drive file ID: $UPLOADED_ID)"
 echo "Encrypted file SHA-256: $DIGEST"
+echo "Encrypted file HMAC-SHA256: $HMAC"
 
 # Keep the 11 most recent encrypted dumps in this dedicated folder.
 FILES_JSON="$(curl --fail --silent --show-error --get "$DRIVE_API/files" \
